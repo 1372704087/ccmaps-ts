@@ -267,8 +267,14 @@ function sendJson(res, code, obj) {
 /** RFC 5987 Content-Disposition. Node throws on non-Latin-1 header values, so a
  * Chinese map name used to make /download/<token> return 500. */
 function contentDisposition(name, mime) {
-  const ext = mime === 'image/jpeg' ? '.jpg' : (mime === 'image/vnd.adobe.photoshop' ? '.psd' : '.png');
-  const base = name.endsWith(ext) ? name.slice(0, -ext.length) : name;
+  const raw = String(name || 'map');
+  // Keep the file's own extension (e.g. the rewritten .map/.yrm), not the MIME's: the map
+  // download used to be served as "name.yrm.png".
+  const match = /\.([a-z0-9]{1,5})$/i.exec(raw);
+  const ext = match
+    ? '.' + match[1].toLowerCase()
+    : (mime === 'image/jpeg' ? '.jpg' : (mime === 'image/vnd.adobe.photoshop' ? '.psd' : '.png'));
+  const base = match ? raw.slice(0, raw.length - match[0].length) : raw;
   const fallback = (base || 'map').replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') + ext;
   const encoded = encodeURIComponent(base || 'map')
     .replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()) + ext;
