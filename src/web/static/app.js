@@ -3070,12 +3070,22 @@
   window.addEventListener('drop', (e) => { if (!els.sources.contains(e.target)) e.preventDefault(); });
   function startDownload(url, name) {
     if (!url) return;
+    // A fresh query string keeps download managers from treating a repeat click as the same
+    // job and silently ignoring it.
+    let href = url;
+    if (!/^blob:/i.test(href)) {
+      href += (href.includes('?') ? '&' : '?') + 'dl=' + Date.now().toString(36);
+    }
     const a = document.createElement('a');
-    a.href = url;
+    a.href = href;
     a.download = name || 'render';
+    a.rel = 'noopener';
+    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
-    a.remove();
+    // Some download managers read the element after the click; removing it immediately made
+    // repeat clicks look like nothing happened.
+    setTimeout(() => { try { a.remove(); } catch (e) { /* ignore */ } }, 1500);
   }
 
   els.downloadBtn.onclick = () => {

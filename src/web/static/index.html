@@ -303,7 +303,6 @@
       <button id="thumbBtn" class="btn btn-ghost" hidden><svg class="icon"><use href="#i-download"/></svg><span data-i18n="downloadThumb">下载缩略图</span></button>
       <button id="mapBtn" class="btn btn-ghost" hidden><svg class="icon"><use href="#i-download"/></svg><span data-i18n="downloadMap">下载地图</span></button>
       <button id="zipBtn" class="btn btn-ghost" disabled><svg class="icon"><use href="#i-download"/></svg><span data-i18n="downloadZip">下载 ZIP</span></button>
-      <span class="preview-tip" data-i18n="previewTip">点击预览图可放大查看</span>
       <div class="preview-actions">
         <button id="cancelBtn" class="btn btn-ghost" hidden><span data-i18n="cancelBtn">取消</span></button>
         <button id="renderAllBtn" class="btn btn-ghost" disabled><span data-i18n="renderAllBtn">全部渲染</span></button>
@@ -312,7 +311,10 @@
         </button>
       </div>
     </div>
-    <div class="preview-meta" id="previewMeta"></div>
+    <div class="preview-meta-row">
+      <div class="preview-meta" id="previewMeta"></div>
+      <span class="preview-tip preview-tip-inline" data-i18n="previewTip">点击预览图可放大查看</span>
+    </div>
     <div class="render-history" id="renderHistory" hidden>
       <div class="rh-head">
         <div class="rh-title" data-i18n="historyTitle">渲染结果</div>
