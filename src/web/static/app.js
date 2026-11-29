@@ -2569,13 +2569,8 @@
   function downloadZip() {
     if (!zipBlob) { setStatus('err', t('zipEmpty')); return; }
     const url = URL.createObjectURL(zipBlob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'cncmaps-' + new Date().toISOString().slice(0, 10) + '.zip';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    void startDownload(url, 'cncmaps-' + new Date().toISOString().slice(0, 10) + '.zip');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   function engineShort(engine) {
@@ -3070,12 +3065,35 @@
   });
   window.addEventListener('dragover', (e) => { if (!els.sources.contains(e.target)) e.preventDefault(); });
   window.addEventListener('drop', (e) => { if (!els.sources.contains(e.target)) e.preventDefault(); });
-  function startDownload(url, name) {
+  async function startDownload(url, name) {
     if (!url) return;
+    const suggestedName = name || 'render';
+    // Chrome blocks repeated downloads from a page ("multiple automatic downloads") and keeps
+    // the site flagged, so every download after the first silently fails. Saving through the
+    // File System Access picker is a plain file write, not a download, and is never throttled.
+    if (window.showSaveFilePicker) {
+      let handle = null;
+      try {
+        handle = await window.showSaveFilePicker({ suggestedName });
+      } catch (e) {
+        if (e && e.name === 'AbortError') return; // user cancelled
+      }
+      if (handle) {
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
+          const writable = await handle.createWritable();
+          await resp.body.pipeTo(writable);
+          return;
+        } catch (e) {
+          // fall through to the classic download path
+        }
+      }
+    }
     if (/^blob:/i.test(url)) {
       const a = document.createElement('a');
       a.href = url;
-      a.download = name || 'render';
+      a.download = suggestedName;
       a.rel = 'noopener';
       a.style.display = 'none';
       document.body.appendChild(a);
@@ -3083,11 +3101,7 @@
       setTimeout(() => { try { a.remove(); } catch (e) { /* ignore */ } }, 1500);
       return;
     }
-    // Go through a real navigation: /download/* answers with Content-Disposition: attachment,
-    // so the page stays while the browser starts a user-initiated download. A programmatic
-    // <a download> click is throttled by Chrome after the first one ("automatic downloads").
-    const href = url + (url.includes('?') ? '&' : '?') + 'dl=' + Date.now().toString(36);
-    window.location.assign(href);
+    window.location.assign(url + (url.includes('?') ? '&' : '?') + 'dl=' + Date.now().toString(36));
   }
 
   els.downloadBtn.onclick = () => {
