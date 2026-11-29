@@ -1328,7 +1328,9 @@
     resetExtraDownloads();
     if (evt.thumbUrl) {
       els.thumbBtn.hidden = false;
-      els.thumbBtn.dataset.url = evt.thumbUrl;
+      // /image/* is inline; use the download route so navigation starts a save instead of
+      // opening the thumbnail in the tab.
+      els.thumbBtn.dataset.url = evt.thumbUrl.replace(/^\/image\//, '/download/');
       els.thumbBtn.dataset.name = evt.name.replace(/\.(png|jpe?g)$/i, '') + '.thumb'
         + (/\.jpe?g$/i.test(evt.name) ? '.jpg' : '.png');
     }
@@ -3070,22 +3072,22 @@
   window.addEventListener('drop', (e) => { if (!els.sources.contains(e.target)) e.preventDefault(); });
   function startDownload(url, name) {
     if (!url) return;
-    // A fresh query string keeps download managers from treating a repeat click as the same
-    // job and silently ignoring it.
-    let href = url;
-    if (!/^blob:/i.test(href)) {
-      href += (href.includes('?') ? '&' : '?') + 'dl=' + Date.now().toString(36);
+    if (/^blob:/i.test(url)) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name || 'render';
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { try { a.remove(); } catch (e) { /* ignore */ } }, 1500);
+      return;
     }
-    const a = document.createElement('a');
-    a.href = href;
-    a.download = name || 'render';
-    a.rel = 'noopener';
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    // Some download managers read the element after the click; removing it immediately made
-    // repeat clicks look like nothing happened.
-    setTimeout(() => { try { a.remove(); } catch (e) { /* ignore */ } }, 1500);
+    // Go through a real navigation: /download/* answers with Content-Disposition: attachment,
+    // so the page stays while the browser starts a user-initiated download. A programmatic
+    // <a download> click is throttled by Chrome after the first one ("automatic downloads").
+    const href = url + (url.includes('?') ? '&' : '?') + 'dl=' + Date.now().toString(36);
+    window.location.assign(href);
   }
 
   els.downloadBtn.onclick = () => {
