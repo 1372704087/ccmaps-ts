@@ -176,6 +176,7 @@
       <div class="field">
         <label data-i18n="lblCrop">区域裁剪</label>
         <label class="toggle crop-toggle"><input type="checkbox" id="cropEnable"><span class="tk"></span><span data-i18n="cropEnable">启用</span></label>
+        <button type="button" id="cropPickBtn" class="mini-link" data-i18n="cropPick">框选</button>
       </div>
     </div>
 
@@ -249,6 +250,19 @@
           </select>
           <div class="crop-hint" id="browserMaxPixelsHint"></div>
         </div>
+        <div class="field" id="thumbWidthField">
+          <label for="thumbWidth" data-i18n="lblThumbWidth">缩略图宽度</label>
+          <select id="thumbWidth">
+            <option value="0" selected data-i18n="thumbOff">关闭</option>
+            <option value="256">256</option>
+            <option value="512">512</option>
+            <option value="1024">1024</option>
+          </select>
+          <div class="crop-hint" data-i18n="thumbHint">额外输出一张 &lt;名称&gt;.thumb 小图（仅服务器模式）</div>
+        </div>
+        <div class="toggles advanced-toggles" id="previewPackRow">
+          <label class="toggle"><input type="checkbox" id="previewPack"><span class="tk"></span><span data-i18n="tglPreviewPack">写回预览图（下载地图）</span></label>
+        </div>
       </div>
     </details>
 
@@ -282,9 +296,12 @@
         <p data-i18n="previewPlaceholder">渲染完成后自动显示地图预览</p>
       </div>
       <img id="previewImg" alt="" data-i18n-alt="previewAlt" data-i18n-prevalt="1" style="display:none">
+      <div class="crop-pick" id="cropPick" hidden></div>
     </div>
     <div class="preview-tools">
       <button id="downloadBtn" class="btn btn-ghost" disabled><svg class="icon"><use href="#i-download"/></svg><span data-i18n="downloadImg">下载图片</span></button>
+      <button id="thumbBtn" class="btn btn-ghost" hidden><svg class="icon"><use href="#i-download"/></svg><span data-i18n="downloadThumb">下载缩略图</span></button>
+      <button id="mapBtn" class="btn btn-ghost" hidden><svg class="icon"><use href="#i-download"/></svg><span data-i18n="downloadMap">下载地图</span></button>
       <button id="zipBtn" class="btn btn-ghost" disabled><svg class="icon"><use href="#i-download"/></svg><span data-i18n="downloadZip">下载 ZIP</span></button>
       <span class="preview-tip" data-i18n="previewTip">点击预览图可放大查看</span>
       <div class="preview-actions">

@@ -251,7 +251,7 @@ export class RenderEngine {
         : (canvas: DrawingSurface) =>
             RenderEngine.saveImage(canvas, outPath, settings, new Rectangle(0, 0, canvas.Width, canvas.Height));
       const previewLayout: { sourceRect?: Rectangle } = {};
-      const previewRect = RenderEngine.renderBandedPreview(renderer, settings, save, bandHeight, previewLayout);
+      const previewRect = RenderEngine.renderBandedPreview(renderer, settings, save, bandHeight, previewLayout, outPath);
       if (previewRect.Width <= 0 || previewRect.Height <= 0) {
         renderer.FreeUseless();
         return EngineResult.SurfaceTooLarge;
@@ -299,6 +299,14 @@ export class RenderEngine {
     // Optional: generate a preview pack and inject it back into the map file.
     if (settings.GeneratePreviewPack) {
       renderer.GeneratePreviewPack(settings.PreviewMarkers, settings.SizeMode, mapFile, settings.FixPreviewDimensions);
+      const packOut = settings.PreviewPackOutFile !== '' ? settings.PreviewPackOutFile : settings.InputFile;
+      try {
+        fs.mkdirSync(path.dirname(packOut), { recursive: true });
+        fs.writeFileSync(packOut, mapFile.saveString(), 'latin1');
+        logger.info(`Saved map with preview pack to ${packOut}`);
+      } catch (e) {
+        logger.warn(`Could not write the preview pack map: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
 
     // 6. Resolve the output path and save the PNG.
@@ -353,6 +361,7 @@ export class RenderEngine {
     } else {
       RenderEngine.saveImage(outputSurface, outPath, settings, outputRect);
       RenderEngine.writePreviewImage(outputSurface, outputRect, settings);
+      RenderEngine.writeThumbnail(outputSurface, outputRect, settings, outPath);
       logger.info(`Saved ${outPath}`);
     }
 
@@ -458,9 +467,9 @@ export class RenderEngine {
     const bandBottom = Math.min(fullRect.Bottom, sizeRect.Bottom);
 
     if (settings.ParallelWorkers > 1) {
-      if (settings.PreviewImageFile !== '') {
-        logger.warn('The extra preview image is skipped when strips are drawn by worker threads '
-          + '(set --parallel-workers=1 to generate it)');
+      if (settings.PreviewImageFile !== '' || settings.ThumbnailWidth > 0) {
+        logger.warn('The extra preview image and thumbnail are skipped when strips are drawn by '
+          + 'worker threads (set --parallel-workers=1 to generate them)');
       }
       logger.info(
         `Streaming ${sizeRect.Width}x${sizeRect.Height} PNG in strips of ${bandHeight}px ` +
@@ -480,12 +489,14 @@ export class RenderEngine {
     const writer = new PngStreamWriter(outPath, sizeRect.Width, sizeRect.Height, 3, settings.PNGQuality);
     const top0 = Math.max(0, sizeRect.Top);
     const bottom = bandBottom;
-    // Accumulate the browser preview while the strips are drawn: the full image never fits in
-    // memory, but the downscaled one does.
-    const previewCanvas = settings.PreviewImageFile !== '' && sizeRect.Width > settings.PreviewImageWidth
+    // Accumulate the browser preview (and/or thumbnail source) while the strips are drawn: the
+    // full image never fits in memory, but the downscaled one does.
+    const previewTarget = settings.PreviewImageFile !== '' ? settings.PreviewImageWidth : 0;
+    const canvasWidth = Math.max(previewTarget, settings.ThumbnailWidth);
+    const previewCanvas = canvasWidth > 0 && sizeRect.Width > canvasWidth
       ? new DrawingSurface(
-          settings.PreviewImageWidth,
-          Math.max(1, Math.round((sizeRect.Height * settings.PreviewImageWidth) / sizeRect.Width)),
+          canvasWidth,
+          Math.max(1, Math.round((sizeRect.Height * canvasWidth) / sizeRect.Width)),
           SurfaceFormat.Bgr24,
         )
       : null;
@@ -516,12 +527,16 @@ export class RenderEngine {
       throw e;
     }
     if (previewCanvas) {
-      try {
-        RenderEngine.savePreviewSurface(previewCanvas, settings);
-      } catch (e) {
-        // The full-size image is already written; a preview failure must not fail the render.
-        logger.warn(`Could not write the preview image: ${e instanceof Error ? e.message : String(e)}`);
+      const canvasRect = new Rectangle(0, 0, previewCanvas.Width, previewCanvas.Height);
+      if (settings.PreviewImageFile !== '') {
+        try {
+          RenderEngine.savePreviewSurface(previewCanvas, settings);
+        } catch (e) {
+          // The full-size image is already written; a preview failure must not fail the render.
+          logger.warn(`Could not write the preview image: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
+      RenderEngine.writeThumbnail(previewCanvas, canvasRect, settings, outPath);
     }
     logger.info(`Saved ${outPath}`);
     renderer.Progress?.Report(100, 'done');
@@ -698,7 +713,7 @@ export class RenderEngine {
     }
     return EngineResult.RenderedOk;
   }
-  static renderBandedPreview(renderer: MapRenderer, settings: RenderSettings, save: (canvas: DrawingSurface) => void, bandHeight: number, layout?: { sourceRect?: Rectangle }): Rectangle {
+  static renderBandedPreview(renderer: MapRenderer, settings: RenderSettings, save: (canvas: DrawingSurface) => void, bandHeight: number, layout?: { sourceRect?: Rectangle }, outPath = ''): Rectangle {
     // The preview is "the size-mode rect scaled to the requested width", exactly as the single
     // canvas path saves it. That rect is only final once every tile has been drawn (the local view
     // is trimmed by the cutoff row), so the strips are laid out against the full map and pasted
@@ -773,6 +788,7 @@ export class RenderEngine {
 
     save(canvas);
     RenderEngine.writePreviewImage(canvas, new Rectangle(0, 0, canvas.Width, canvas.Height), settings);
+    RenderEngine.writeThumbnail(canvas, new Rectangle(0, 0, canvas.Width, canvas.Height), settings, outPath);
     logger.info(`Saved preview (${canvas.Width}x${canvas.Height})`);
     return new Rectangle(0, 0, canvas.Width, canvas.Height);
   }
@@ -797,6 +813,24 @@ export class RenderEngine {
     fs.mkdirSync(path.dirname(settings.PreviewImageFile), { recursive: true });
     preview.savePNG(settings.PreviewImageFile, settings.PNGQuality, 0, 0, preview.Width, preview.Height);
     logger.info(`Saved preview ${preview.Width}x${preview.Height} to ${settings.PreviewImageFile}`);
+  }
+
+  /** Optional small thumbnail next to the main image, e.g. <name>.thumb.png. */
+  private static writeThumbnail(surface: DrawingSurface, rect: Rectangle, settings: RenderSettings, outPath: string): void {
+    if (settings.OutputSink != null || outPath === '') return;
+    if (settings.ThumbnailWidth <= 0 || rect.Width <= settings.ThumbnailWidth) return;
+    try {
+      const width = settings.ThumbnailWidth;
+      const height = Math.max(1, Math.round((rect.Height * width) / rect.Width));
+      const thumb = resizeRegionBox(surface, rect, width, height);
+      const jpeg = settings.SaveJPEG && !settings.SavePNG;
+      const file = outPath.replace(/\.(png|jpg|jpeg|psd)$/i, '') + '.thumb' + (jpeg ? '.jpg' : '.png');
+      if (jpeg) thumb.saveJPEG(file, settings.JPEGCompression, 0, 0, width, height);
+      else thumb.savePNG(file, settings.PNGQuality, 0, 0, width, height);
+      logger.info(`Saved thumbnail ${width}x${height} to ${file}`);
+    } catch (e) {
+      logger.warn(`Could not write the thumbnail: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** Pastes one streamed strip into the downscaled preview canvas, sampling the same source

@@ -52,9 +52,11 @@ const IMAGE_MAX = 16;
 // the download and the preview of the newest render.
 const IMAGE_MAX_BYTES = clampInt(process.env.CNCMAPS_IMAGE_CACHE_BYTES, 16 * 1024 * 1024, 4 * 1024 * 1024 * 1024, 1024 * 1024 * 1024);
 const RENDER_QUEUE_MAX = clampInt(process.env.CNCMAPS_RENDER_QUEUE_MAX, 1, 1024, 64);
-// Opt-in: when the same map bytes are rendered again with identical parameters, copy the
-// previously produced image instead of rendering it again. Off unless explicitly enabled.
-const RESULT_CACHE = /^(1|true|yes|on)$/i.test(String(process.env.CNCMAPS_RENDER_CACHE ?? ''));
+// When the same map bytes are rendered again with identical parameters, copy the previously
+// produced image instead of rendering it again. On by default; set CNCMAPS_RENDER_CACHE=0 to
+// disable it.
+const RESULT_CACHE_ENV = String(process.env.CNCMAPS_RENDER_CACHE ?? '').trim();
+const RESULT_CACHE = RESULT_CACHE_ENV === '' ? true : /^(1|true|yes|on)$/i.test(RESULT_CACHE_ENV);
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(SCRATCH_DIR, { recursive: true });
@@ -351,7 +353,18 @@ function buildArgs(p) {
   const jobDir = path.join(SCRATCH_DIR, token);
   fs.mkdirSync(jobDir, { recursive: true });
 
-  const args = [CLI_JS, '--infile=' + infile, '--outdir=' + jobDir];
+  // Preview pack write-back: render from a private copy so the uploaded map (shared by other
+  // jobs) is never modified in place; the modified copy becomes a second download.
+  const previewPack = p.previewPack === true;
+  let inputFile = infile;
+  let mapOutFile = '';
+  if (previewPack) {
+    mapOutFile = path.join(jobDir, path.basename(infile));
+    fs.copyFileSync(infile, mapOutFile);
+    inputFile = mapOutFile;
+  }
+
+  const args = [CLI_JS, '--infile=' + inputFile, '--outdir=' + jobDir];
   // A stable output stem inside a per-job directory: two concurrent renders of
   // the same upload token used to write and delete each other's <token>.png.
   args.push('--outfile=render');
@@ -430,15 +443,22 @@ function buildArgs(p) {
   // copy next to the full-size image; the UI shows this instead of a black canvas.
   const previewFile = path.join(jobDir, 'preview.png');
   if (fmt !== 'psd') args.push('--preview-image=' + previewFile);
+  // Map preview pack: rewrite the uploaded map with a rendered [PreviewPack] (server only).
+  if (previewPack && fmt !== 'psd') args.push('--replace-preview-nomarkers');
 
   const ext = fmt === 'jpg' ? '.jpg' : (fmt === 'psd' ? '.psd' : '.png');
   const outFile = path.join(jobDir, 'render' + ext);
+  const thumbnailWidth = fmt === 'psd' ? 0 : clampInt(p.thumbnailWidth, 0, 4096, 0);
+  if (thumbnailWidth > 0) args.push('--thumbnail-width=' + thumbnailWidth);
+  const thumbFile = thumbnailWidth > 0
+    ? path.join(jobDir, 'render.thumb' + (fmt === 'jpg' ? '.jpg' : '.png'))
+    : '';
   const friendlyBase = displayName.replace(/\.(map|yrm|mpr)$/i, '') || 'map';
   const mime = fmt === 'jpg' ? 'image/jpeg' : (fmt === 'psd' ? 'image/vnd.adobe.photoshop' : 'image/png');
   const markerShape = ['squared', 'circled', 'diamond', 'ellipsed', 'star', 'tiled'].includes(String(p.markerShape))
     ? String(p.markerShape) : 'squared';
   const settings = {
-    inputFile: infile,
+    inputFile,
     outputDir: jobDir,
     outputFile: 'render',
     mixDirs: GAME_DIRS.slice(),
@@ -473,6 +493,8 @@ function buildArgs(p) {
     parallelWorkers,
     metadataFile: metaFile,
     previewFile,
+    thumbnailWidth,
+    previewPack,
   };
   return {
     args,
@@ -482,6 +504,10 @@ function buildArgs(p) {
     outFile,
     metaFile,
     previewFile,
+    thumbFile,
+    mapFile: mapOutFile,
+    mapName: displayName,
+    previewPack,
     uploadFile: infile,
     token,
     engine: p.engine || 'auto',
@@ -504,7 +530,7 @@ function renderCacheKey(mapHash, s) {
     s.tunnelPaths, s.tunnelPosition, s.markIceGrowth,
     s.compressTiles, s.fixOverlays, s.fixupTiles, s.ignoreLighting, s.noExpandMixes,
     s.maxSurfacePixels, s.streamBands, s.renderMemoryMb, s.parallelWorkers,
-    s.mixDirs,
+    s.mixDirs, s.thumbnailWidth, s.previewPack,
   ]);
 }
 
@@ -622,13 +648,46 @@ async function finishSuccess(record) {
         }
       } catch { /* the preview is optional; the download still works */ }
     }
+    // Optional small thumbnail and the map with a rewritten [PreviewPack].
+    let thumbUrl = null;
+    let thumbToken = null;
+    let mapUrl = null;
+    let mapToken = null;
+    try {
+      if (job.thumbFile && fs.existsSync(job.thumbFile)) {
+        const stat = await fs.promises.stat(job.thumbFile);
+        thumbToken = job.token + 't';
+        const thumbName = job.name.replace(/\.(png|jpe?g)$/i, '') + '.thumb' + path.extname(job.thumbFile).toLowerCase();
+        cachePut(thumbToken, {
+          file: job.thumbFile, size: stat.size, name: thumbName,
+          mime: path.extname(job.thumbFile).toLowerCase() === '.jpg' ? 'image/jpeg' : 'image/png',
+          at: Date.now(),
+        });
+        thumbUrl = '/image/' + thumbToken;
+      }
+    } catch { /* thumbnail is optional */ }
+    try {
+      if (job.mapFile && fs.existsSync(job.mapFile)) {
+        const stat = await fs.promises.stat(job.mapFile);
+        mapToken = job.token + 'm';
+        cachePut(mapToken, {
+          file: job.mapFile, size: stat.size, name: job.mapName || 'map.map',
+          mime: 'application/octet-stream', at: Date.now(),
+        });
+        mapUrl = '/download/' + mapToken;
+      }
+    } catch { /* the map download is optional */ }
     if (RESULT_CACHE && job.cacheKey) {
-      resultCache.set(job.cacheKey, { token: job.token, meta, previewToken, at: Date.now() });
+      resultCache.set(job.cacheKey, {
+        token: job.token, meta, previewToken, thumbToken, mapToken, at: Date.now(),
+      });
       resultTokenKeys.set(job.token, job.cacheKey);
     }
     finishRenderJob(record, {
       type: 'done', ok: true, url: job.url, downloadUrl: job.downloadUrl, name: job.name,
       previewUrl: previewUrl || undefined, meta,
+      thumbUrl: thumbUrl || undefined, mapUrl: mapUrl || undefined, mapName: job.mapName,
+      cached: record.cacheHit === true,
     });
   } catch (e) {
     cleanupJobDir(record);
@@ -900,10 +959,19 @@ function serveFromResultCache(record) {
       const preview = cacheGet(entry.previewToken);
       if (preview) fs.copyFileSync(preview.file, job.previewFile);
     }
+    if (entry.thumbToken && job.thumbFile) {
+      const thumb = cacheGet(entry.thumbToken);
+      if (thumb) fs.copyFileSync(thumb.file, job.thumbFile);
+    }
+    if (entry.mapToken && job.mapFile) {
+      const map = cacheGet(entry.mapToken);
+      if (map) fs.copyFileSync(map.file, job.mapFile);
+    }
   } catch {
     try { fs.unlinkSync(job.outFile); } catch { /* ignore */ }
     return false;
   }
+  record.cacheHit = true;
   record.wnd({ type: 'log', level: 1, message: 'served from render cache' });
   void finishSuccess(record);
   return true;

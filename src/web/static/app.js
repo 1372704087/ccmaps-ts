@@ -21,12 +21,15 @@
     previewWidth: $('previewWidth'), jpegQuality: $('jpegQuality'), jpegQualityVal: $('jpegQualityVal'),
     aspect: $('aspect'), cropEnable: $('cropEnable'), cropInputs: $('cropInputs'), cropHint: $('cropHint'),
     cropX: $('cropX'), cropY: $('cropY'), cropWidth: $('cropWidth'), cropHeight: $('cropHeight'),
+    cropPickBtn: $('cropPickBtn'), cropPick: $('cropPick'),
     advancedOptions: $('advancedOptions'), markerShape: $('markerShape'), markerSize: $('markerSize'),
     tunnelPaths: $('tunnelPaths'), tunnelPosition: $('tunnelPosition'), iceGrowth: $('iceGrowth'), compressTiles: $('compressTiles'),
     fixOverlays: $('fixOverlays'), fixTiles: $('fixTiles'), noExpandMixes: $('noExpandMixes'), ignoreLighting: $('ignoreLighting'),
     zipTemplate: $('zipTemplate'),
     browserMaxPixels: $('browserMaxPixels'), browserMaxPixelsField: $('browserMaxPixelsField'),
     browserMaxPixelsHint: $('browserMaxPixelsHint'),
+    thumbWidth: $('thumbWidth'), thumbWidthField: $('thumbWidthField'),
+    previewPack: $('previewPack'), previewPackRow: $('previewPackRow'),
     batchQueue: $('batchQueue'), batchQueueList: $('batchQueueList'), batchResumeBtn: $('batchResumeBtn'), batchRetryBtn: $('batchRetryBtn'), batchClearBtn: $('batchClearBtn'),
     jpegQualityField: $('jpegQualityField'), pngCompressionField: $('pngCompressionField'),
     presetSelect: $('presetSelect'), presetSaveBtn: $('presetSaveBtn'), presetDeleteBtn: $('presetDeleteBtn'),
@@ -39,6 +42,7 @@
     renderLog: $('renderLog'), logBody: $('logBody'), logCount: $('logCount'), logClearBtn: $('logClearBtn'),
     previewFrame: $('previewFrame'), placeholder: $('placeholder'), previewImg: $('previewImg'),
     previewMeta: $('previewMeta'), downloadBtn: $('downloadBtn'),
+    thumbBtn: $('thumbBtn'), mapBtn: $('mapBtn'),
     renderHistory: $('renderHistory'), renderHistoryList: $('renderHistoryList'), clearHistoryBtn: $('clearHistoryBtn'),
     lightbox: $('lightbox'), lightboxImg: $('lightboxImg'), lightboxTitle: $('lightboxTitle'),
     lightboxClose: $('lightboxClose'), lightboxDownload: $('lightboxDownload'),
@@ -502,6 +506,9 @@
       ? tf('assetLocalReady', assetInfo)
       : t('assetStateEmptyBrowser');
     if (els.browserMaxPixelsField) els.browserMaxPixelsField.style.display = browser ? '' : 'none';
+    // Thumbnails and the map preview pack are written by the server renderer only.
+    if (els.thumbWidthField) els.thumbWidthField.style.display = browser ? 'none' : '';
+    if (els.previewPackRow) els.previewPackRow.style.display = browser ? 'none' : '';
     updateBrowserMaxHint();
   }
 
@@ -596,6 +603,67 @@
     const enabled = els.cropEnable.checked;
     els.cropInputs.hidden = !enabled;
     els.cropHint.hidden = !enabled;
+    if (cropPicking) endCropPick();
+  }
+
+  // ---- drag-a-box crop: dragging on an uncropped, original-aspect preview maps 1:1 onto the
+  // percentage inputs the engine applies to the size rect.
+  let cropPicking = false;
+  let cropPickStart = null;
+
+  function cropPickAllowed() {
+    return !els.cropEnable.checked
+      && (els.aspect.value || 'free') === 'free'
+      && els.previewImg.style.display !== 'none'
+      && els.previewImg.naturalWidth > 0;
+  }
+
+  function startCropPick() {
+    if (!cropPickAllowed()) {
+      toast(t('cropPickUnavailable'), 'error');
+      return;
+    }
+    cropPicking = true;
+    cropPickStart = null;
+    els.previewFrame.classList.add('picking');
+    els.cropPickBtn.classList.add('active');
+    els.cropPick.hidden = true;
+  }
+
+  function endCropPick() {
+    cropPicking = false;
+    cropPickStart = null;
+    els.previewFrame.classList.remove('picking');
+    els.cropPickBtn.classList.remove('active');
+    els.cropPick.hidden = true;
+  }
+
+  function cropPickPoint(ev) {
+    const r = els.previewImg.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return {
+      x: Math.min(100, Math.max(0, ((ev.clientX - r.left) / r.width) * 100)),
+      y: Math.min(100, Math.max(0, ((ev.clientY - r.top) / r.height) * 100)),
+    };
+  }
+
+  function updateCropPickBox(a, b) {
+    const img = els.previewImg.getBoundingClientRect();
+    const frame = els.previewFrame.getBoundingClientRect();
+    const left = Math.min(a.clientX, b.clientX) - frame.left;
+    const top = Math.min(a.clientY, b.clientY) - frame.top;
+    // clip to the image box so the dimming stays inside the picture
+    const imgLeft = img.left - frame.left;
+    const imgTop = img.top - frame.top;
+    const x = Math.max(imgLeft, Math.min(imgLeft + img.width, left));
+    const y = Math.max(imgTop, Math.min(imgTop + img.height, top));
+    const right = Math.max(imgLeft, Math.min(imgLeft + img.width, Math.max(a.clientX, b.clientX) - frame.left));
+    const bottom = Math.max(imgTop, Math.min(imgTop + img.height, Math.max(a.clientY, b.clientY) - frame.top));
+    els.cropPick.hidden = false;
+    els.cropPick.style.left = x + 'px';
+    els.cropPick.style.top = y + 'px';
+    els.cropPick.style.width = Math.max(0, right - x) + 'px';
+    els.cropPick.style.height = Math.max(0, bottom - y) + 'px';
   }
 
   function cropValues() {
@@ -1246,6 +1314,31 @@
     return w > 0 && h > 0 && (w * h > PREVIEW_MAX_PIXELS || w > PREVIEW_MAX_SIDE || h > PREVIEW_MAX_SIDE);
   }
 
+  function resetExtraDownloads() {
+    for (const btn of [els.thumbBtn, els.mapBtn]) {
+      if (!btn) continue;
+      btn.hidden = true;
+      btn.dataset.url = '';
+      btn.dataset.name = '';
+    }
+  }
+
+  function showExtraDownloads(evt) {
+    if (!els.thumbBtn || !els.mapBtn) return;
+    resetExtraDownloads();
+    if (evt.thumbUrl) {
+      els.thumbBtn.hidden = false;
+      els.thumbBtn.dataset.url = evt.thumbUrl;
+      els.thumbBtn.dataset.name = evt.name.replace(/\.(png|jpe?g)$/i, '') + '.thumb'
+        + (/\.jpe?g$/i.test(evt.name) ? '.jpg' : '.png');
+    }
+    if (evt.mapUrl) {
+      els.mapBtn.hidden = false;
+      els.mapBtn.dataset.url = evt.mapUrl;
+      els.mapBtn.dataset.name = evt.mapName || (selectedMap ? selectedMap.name : 'map.map');
+    }
+  }
+
   function showPreviewUnavailable(w, h) {
     els.previewImg.style.display = 'none';
     els.previewImg.removeAttribute('src');
@@ -1767,6 +1860,7 @@
     const renderValues = currentPresetValues();
     els.renderBtn.disabled = true;
     updateRenderButtons();
+    resetExtraDownloads();
     renderStart = Date.now();
     setProgress(0, t('phaseSubmit'), () => t('phaseSubmit'));
     els.previewFrame.classList.add('busy');
@@ -1924,6 +2018,7 @@
     const renderValues = currentPresetValues();
     els.renderBtn.disabled = true;
     updateRenderButtons();
+    resetExtraDownloads();
     renderStart = Date.now();
     setProgress(0, t('phaseSubmit'), () => t('phaseSubmit'));
     els.previewFrame.classList.add('busy');
@@ -1938,6 +2033,8 @@
         engine: els.engine.value,
         sizeMode: els.sizeMode.value,
         previewWidth: Number(els.previewWidth.value) || 0,
+        thumbnailWidth: Number(els.thumbWidth.value) || 0,
+        previewPack: els.previewPack.checked === true,
         pngCompression: els.pngCompression.value,
         jpegQuality: Number(els.jpegQuality.value) || 95,
         markStartPos: els.markStartPos.checked,
@@ -2040,13 +2137,15 @@
               els.downloadBtn.dataset.previewOnly = '';
               els.downloadBtn.dataset.url = evt.downloadUrl;
               els.downloadBtn.dataset.name = evt.name;
+              showExtraDownloads(evt);
               const ms = Date.now() - (renderStart || Date.now());
               const dur = ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms';
               infoRenderText = () => t('recentPrefix') + (evt.name || '') + ' · ' +
                 engineShort(lastStartEngine) + ' · ' + dur;
               refreshInfoRender();
               setStatus('ok', t('complete'));
-              renderToast(t('renderDone') + ' · ' + evt.name, 'ok');
+              if (evt.cached) appendLog(t('cacheHit'), 'warn');
+              renderToast(t('renderDone') + ' · ' + evt.name + (evt.cached ? ' · ' + t('cacheHit') : ''), 'ok');
               const metaWidth = evt.meta && Number(evt.meta.renderedWidth);
               const metaHeight = evt.meta && Number(evt.meta.renderedHeight);
               lastRenderResult = {
@@ -2056,6 +2155,9 @@
                 engine: engineFromEngine(lastStartEngine),
                 width: Number.isFinite(metaWidth) && metaWidth > 0 ? metaWidth : undefined,
                 height: Number.isFinite(metaHeight) && metaHeight > 0 ? metaHeight : undefined,
+                thumbUrl: evt.thumbUrl || undefined,
+                mapUrl: evt.mapUrl || undefined,
+                mapName: evt.mapName || undefined,
               };
             } else {
               // the worker/CLI reports the real failure text; the numeric code alone hides
@@ -2369,6 +2471,29 @@
             item.blob = blob;
             item.outputName = zipName;
             zipped.push({ name: zipName, blob });
+            // Optional extra outputs from the server: small thumbnail and the rewritten map.
+            if (result.thumbUrl) {
+              try {
+                const resp = await fetch(result.thumbUrl);
+                if (resp.ok) {
+                  const thumbBlob = await resp.blob();
+                  const ext2 = /\.jpe?g$/i.test(result.name || '') ? '.jpg' : '.png';
+                  zipped.push({
+                    name: uniqueZipName(zipName.replace(/\.(png|jpe?g)$/i, '') + '.thumb' + ext2, usedZipNames),
+                    blob: thumbBlob,
+                  });
+                }
+              } catch (e) { /* thumbnail is optional */ }
+            }
+            if (result.mapUrl && result.mapName) {
+              try {
+                const resp = await fetch(result.mapUrl);
+                if (resp.ok) {
+                  const mapBlob = await resp.blob();
+                  zipped.push({ name: uniqueZipName(result.mapName, usedZipNames), blob: mapBlob });
+                }
+              } catch (e) { /* map download is optional */ }
+            }
             item.status = 'ok';
             item.percent = 100;
             item.error = '';
@@ -2943,22 +3068,30 @@
   });
   window.addEventListener('dragover', (e) => { if (!els.sources.contains(e.target)) e.preventDefault(); });
   window.addEventListener('drop', (e) => { if (!els.sources.contains(e.target)) e.preventDefault(); });
+  function startDownload(url, name) {
+    if (!url) return;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name || 'render';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   els.downloadBtn.onclick = () => {
     const url = els.downloadBtn.dataset.url || (currentImage && currentImage.downloadUrl);
     const name = els.downloadBtn.dataset.name || (currentImage && currentImage.name) || 'render';
-    if (url) {
-      // Restored big renders only keep the downscaled preview; say so instead of silently
-      // handing out a smaller file under the original name.
-      if (els.downloadBtn.dataset.previewOnly === '1') toast(t('previewOnlyHint'), 'warn');
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }
+    // Restored big renders only keep the downscaled preview; say so instead of silently
+    // handing out a smaller file under the original name.
+    if (url && els.downloadBtn.dataset.previewOnly === '1') toast(t('previewOnlyHint'), 'warn');
+    startDownload(url, name);
   };
-  els.previewImg.onclick = () => { if (currentImage && currentImage.url) openLightbox(currentImage.url, currentImage.name, currentImage.downloadUrl); };
+  els.thumbBtn.onclick = () => startDownload(els.thumbBtn.dataset.url, els.thumbBtn.dataset.name);
+  els.mapBtn.onclick = () => startDownload(els.mapBtn.dataset.url, els.mapBtn.dataset.name);
+  els.previewImg.onclick = () => {
+    if (cropPicking || suppressPreviewClick) { suppressPreviewClick = false; return; }
+    if (currentImage && currentImage.url) openLightbox(currentImage.url, currentImage.name, currentImage.downloadUrl);
+  };
   els.lightboxClose.onclick = closeLightbox;
   els.lightbox.addEventListener('click', (e) => { if (e.target === els.lightbox) closeLightbox(); });
   els.lightbox.querySelectorAll('.zbtn').forEach((b) => {
@@ -3030,6 +3163,45 @@
     updateBrowserMaxHint();
   });
   els.cropEnable.addEventListener('change', syncCropInputs);
+  let suppressPreviewClick = false;
+  els.cropPickBtn.onclick = () => {
+    if (cropPicking) endCropPick();
+    else startCropPick();
+  };
+  els.previewImg.addEventListener('pointerdown', (ev) => {
+    if (!cropPicking || ev.button !== 0) return;
+    ev.preventDefault();
+    suppressPreviewClick = true;
+    cropPickStart = { clientX: ev.clientX, clientY: ev.clientY };
+    if (els.previewImg.setPointerCapture) els.previewImg.setPointerCapture(ev.pointerId);
+    updateCropPickBox(cropPickStart, cropPickStart);
+  });
+  els.previewImg.addEventListener('pointermove', (ev) => {
+    if (!cropPicking || !cropPickStart) return;
+    updateCropPickBox(cropPickStart, { clientX: ev.clientX, clientY: ev.clientY });
+  });
+  els.previewImg.addEventListener('pointerup', (ev) => {
+    if (!cropPicking || !cropPickStart) return;
+    const a = cropPickPoint(cropPickStart);
+    const b = cropPickPoint(ev);
+    cropPickStart = null;
+    if (!a || !b || Math.abs(a.x - b.x) < 2 || Math.abs(a.y - b.y) < 2) {
+      endCropPick();
+      return;
+    }
+    els.cropX.value = Math.round(Math.min(a.x, b.x));
+    els.cropY.value = Math.round(Math.min(a.y, b.y));
+    els.cropWidth.value = Math.max(1, Math.round(Math.abs(a.x - b.x)));
+    els.cropHeight.value = Math.max(1, Math.round(Math.abs(a.y - b.y)));
+    els.cropEnable.checked = true;
+    endCropPick();
+    syncCropInputs();
+    toast(t('cropApplied'), 'ok');
+  });
+  els.previewImg.addEventListener('pointercancel', () => { if (cropPicking) endCropPick(); });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && cropPicking) endCropPick();
+  });
   els.presetSelect.addEventListener('change', () => {
     if (els.presetSelect.value === '') return;
     const preset = loadPresets()[Number(els.presetSelect.value)];

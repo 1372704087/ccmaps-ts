@@ -32,7 +32,7 @@ export class ThumbInjector {
 
     let rowNum = 1;
     for (let i = 0; i < imageBase64.length; i += 70) {
-      section.setValue((rowNum++).toString(), imageBase64.substring(i, Math.min(70, imageBase64.length - i)));
+      section.setValue((rowNum++).toString(), imageBase64.substring(i, Math.min(i + 70, imageBase64.length)));
     }
   }
 }

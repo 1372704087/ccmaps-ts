@@ -33,6 +33,10 @@ export class RenderSettings {
   PreviewImageFile = '';
   /** Width of that preview (aspect preserved); images already this narrow get no extra file. */
   PreviewImageWidth = 3840;
+  /** Also write a small thumbnail next to the main image (0 = off), e.g. for map lists. */
+  ThumbnailWidth = 0;
+  /** Where --replace-preview-* writes the modified map; empty = overwrite the input map. */
+  PreviewPackOutFile = '';
   /** Output framing is applied to the selected size rect before scaling. Crop values are
    * fractions of that rect, so they survive Local/Full size changes. */
   CropX = 0;
@@ -222,6 +226,13 @@ export class RenderSettings {
     });
     registerValue(['--preview-image'], 'Also write a downscaled PNG preview to this path for renders wider than --preview-image-width', (v) => {
       this.PreviewImageFile = v;
+    });
+    registerValue(['--thumbnail-width'], 'Also save a thumbnail of this pixel width next to the image (0 = off, max 4096)', (v) => {
+      const n = parseInt(v, 10);
+      this.ThumbnailWidth = Number.isFinite(n) ? Math.min(4096, Math.max(0, n)) : 0;
+    });
+    registerValue(['--preview-pack-out'], 'With --replace-preview-*, write the modified map here instead of overwriting the input file', (v) => {
+      this.PreviewPackOutFile = v;
     });
     registerValue(['--preview-image-width'], 'Width of the extra preview image (default 3840, max 8192)', (v) => {
       const n = parseInt(v, 10);

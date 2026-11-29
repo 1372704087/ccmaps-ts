@@ -5,7 +5,7 @@ import { parentPort } from 'node:worker_threads';
 import * as fs from 'node:fs';
 import { RenderEngine } from '../../dist/engine/RenderEngine.js';
 import { RenderSettings } from '../../dist/shared/RenderSettings.js';
-import { EngineType, SizeMode, StartPositionMarking, EngineResult } from '../../dist/shared/Enums.js';
+import { EngineType, SizeMode, StartPositionMarking, EngineResult, PreviewMarkersType } from '../../dist/shared/Enums.js';
 import { VirtualFileSystem } from '../../dist/formats/vfs/VirtualFileSystem.js';
 import { logger, LogLevel } from '../../dist/shared/Log.js';
 
@@ -116,6 +116,11 @@ function makeSettings(job, engine, vfs) {
   if (s.ParallelWorkers > 1 && !s.SavePSD) s.StreamBands = 'on';
   s.MetadataOutFile = job.metadataFile || '';
   s.PreviewImageFile = job.previewFile || '';
+  s.ThumbnailWidth = job.thumbnailWidth || 0;
+  if (job.previewPack) {
+    s.GeneratePreviewPack = true;
+    s.PreviewMarkers = PreviewMarkersType.None;
+  }
   s.ReportProgress = false;
   s.ProgressSink = (percent, phase) => post({ type: 'progress', percent, phase });
   s.AssetVfs = vfs;
